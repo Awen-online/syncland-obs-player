@@ -1,7 +1,8 @@
 import {
   subscribe, state, currentTrack, togglePlay, step, seek,
-  setVolume, getVolume, fmtTime, toggleDuck, isDucked,
+  setVolume, getVolume, fmtTime, toggleDuck, isDucked, playable,
 } from './playback.js';
+import { reasonText } from './reasons.js';
 import { speakerIcon } from './icons.js';
 
 /**
@@ -128,7 +129,8 @@ export function mountPlayerBar() {
 
     toggle.textContent = state.playing ? '⏸' : '▶';
     toggle.setAttribute('aria-label', state.playing ? 'Pause' : 'Play');
-    toggle.disabled = !(state.clearance && state.clearance.can_stream);
+    // See player.js: play is a fresh check, so it stays available to retry.
+    toggle.disabled = !t || !playable(t) || (!state.playing && state.verify === 'pending');
 
     time.textContent = state.duration
       ? `${fmtTime(state.position)} / ${fmtTime(state.duration)}`
@@ -145,7 +147,7 @@ export function mountPlayerBar() {
         + (state.clearance.attribution_required ? ' · attribution required' : '');
     } else if (state.verify === 'blocked') {
       lic.textContent = '✕'; lic.className = 'sp-bar-lic bad';
-      lic.title = 'Not licensed for streaming';
+      lic.title = 'Not licensed for streaming: ' + reasonText(t || state.clearance);
     } else if (state.verify === 'error') {
       lic.textContent = '!'; lic.className = 'sp-bar-lic bad';
       lic.title = 'Licence check failed';

@@ -39,11 +39,15 @@ const API_BASE = resolveApiBase();
 
 // Stubs default off — the backend is live. Set `?stub=1` in the URL, or
 // VITE_STUB_MODE=1 in .env.local, to force stubs during dev without a token.
-const urlStub = typeof location !== 'undefined' && new URLSearchParams(location.search).get('stub') === '1';
-const envStub = !!(import.meta.env && import.meta.env.VITE_STUB_MODE === '1');
+// Dev server only: a stub clearance says yes to any song id without asking the
+// site, so a production build must not be able to switch it on. Stub
+// clearances also carry no stream_url, so even in dev they play no audio.
+const DEV_BUILD = !!(import.meta.env && import.meta.env.DEV);
+const urlStub = DEV_BUILD && typeof location !== 'undefined' && new URLSearchParams(location.search).get('stub') === '1';
+const envStub = DEV_BUILD && !!(import.meta.env && import.meta.env.VITE_STUB_MODE === '1');
 let stubMode  = urlStub || envStub;
 
-export function setStubMode(on) { stubMode = !!on; }
+export function setStubMode(on) { stubMode = DEV_BUILD && !!on; }
 export function isStub() { return stubMode; }
 
 // -------------------------------------------------------------------------
@@ -154,6 +158,9 @@ export async function getTrackClearance(song_id) {
   if (isDemo()) {
     const demoPath = '/streamer/demo/track/' + song_id + '/clearance';
     const data = await publicRequest(demoPath);
+    if (!data || typeof data !== 'object' || typeof data.can_stream !== 'boolean') {
+      throw new Error('The licence check returned something unreadable');
+    }
     lastVerification = { method: 'GET', url: API_BASE + demoPath, status: 200,
                          ms: Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0),
                          at: new Date().toISOString(), demo: true, response: data };
@@ -178,6 +185,13 @@ export async function getTrackClearance(song_id) {
     const err = new Error(`API ${r.status}: ${text.slice(0, 300)}`);
     err.status = r.status;
     err.isAuth = (r.status === 401 || r.status === 403);
+    throw err;
+  }
+  // A 200 that is not a clearance (a proxy page, a PHP notice ahead of the
+  // JSON) is a failed check, not a verdict. The player fails closed on it.
+  if (!data || typeof data !== 'object' || typeof data.can_stream !== 'boolean') {
+    const err = new Error('The licence check returned something unreadable');
+    err.status = r.status;
     throw err;
   }
   return data;

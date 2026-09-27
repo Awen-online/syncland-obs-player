@@ -1,5 +1,6 @@
 import { listPlaylists, getTrackClearance, logPlay, completePlay, isStub, clearToken, clearLastPlaylist } from './api.js';
 import { publishNowPlaying, sendAudio, onAudio } from './nowplaying.js';
+import { reasonText } from './reasons.js';
 
 /**
  * The single owner of playback.
@@ -56,7 +57,7 @@ onAudio((m) => {
       // An overlay just appeared: hand the audio over mid-song.
       if (audio && !audio.paused) { audio.pause(); }
       const t = currentTrack();
-      if (t && state.clearance && state.clearance.stream_url) {
+      if (t && cleared(t) && state.clearance.stream_url) {
         sendAudio({ type: 'load', url: state.clearance.stream_url,
                     volume: liveTarget(), play: state.playing });
       }
@@ -82,6 +83,7 @@ onAudio((m) => {
     if (m.kind === 'error') {
       setStatus('err', `Playback failed - ${m.error || 'the overlay could not play that file'}.`);
       state.playing = false;
+      publishNowPlaying(null);   // nothing is playing, so nothing is credited
     }
     emit();
   }
@@ -331,13 +333,14 @@ audio.addEventListener('error', () => {
     : c === 2 ? 'a network error interrupted it' : 'the audio failed to decode';
   setStatus('err', `Playback failed - ${why}.`);
   state.playing = false;
+  publishNowPlaying(null);       // nothing is playing, so nothing is credited
   emit();
 });
 
 /** Everything the OBS overlay needs, so it holds no token and calls nothing. */
 function publish() {
   const t = currentTrack();
-  if (!t || !state.clearance || !state.clearance.can_stream) { publishNowPlaying(null); return; }
+  if (!cleared(t)) { publishNowPlaying(null); return; }
   publishNowPlaying({
     title:   t.title,
     artist:  t.artist,
@@ -349,6 +352,106 @@ function publish() {
     release_year: (state.clearance.song && state.clearance.song.release_year) || '',
     playing: state.playing,
   });
+}
+
+/* ── The licence gate ─────────────────────────────────────────────────
+ * Every play through the dock is licensed to the streamer under the Sync.Land
+ * Free Sync License on its first play, so a track that cannot be given that
+ * licence must never make a sound, on any path. The rules:
+ *
+ *   - Nothing plays without a clearance fetched for THAT track, and it is
+ *     fetched again on every start: a track change, an auto-advance, and every
+ *     press of play, including a resume. A clearance that is minutes old is
+ *     not trusted, because an artist can pause a track mid-session.
+ *   - A failed check is a no. Network errors, bad JSON and HTTP errors all
+ *     stop playback (fail closed); the streamer can press play to try again.
+ *   - A response is only used if it is still the newest request and names the
+ *     track now selected. A slow answer for a track the streamer already
+ *     skipped past is dropped, so it can never play or credit the wrong track.
+ *   - Tracks the site marks can_stream=false in the playlist are skipped
+ *     without being tried, and show why in the list.
+ *   - The overlay is only ever sent a credit for a verified, current track.
+ */
+let loadGen = 0;      // bumped by every clearance request; only the newest may act
+let lastDir = 1;      // direction of travel, so an auto-skip keeps going the same way
+
+/** Marked unplayable by the site's playlist rows, or by a clearance this session. */
+export function playable(t) { return !!t && t.can_stream !== false; }
+
+/** Is this clearance a yes for this exact track? */
+function clearanceAllows(c, t) {
+  if (!c || c.can_stream !== true || !t) return false;
+  if (c.song && c.song.id && Number(c.song.id) !== Number(t.song_id)) return false;
+  // A yes with nothing to play is not a yes. Stub mode (dev only) has no audio.
+  return !!c.stream_url || isStub();
+}
+
+/** The current track has a verified clearance in hand. */
+function cleared(t) {
+  return !!t && state.verify === 'verified' && clearanceAllows(state.clearance, t);
+}
+
+/**
+ * Silence every output right now: the dock's own element and the overlay's.
+ * Called before any new track is checked, and on every refusal, so nothing
+ * from a previous track carries on underneath a track that is not cleared.
+ */
+function haltOutput() {
+  clearTimeout(stubTimer);
+  cancelAnimationFrame(rampId);
+  try { audio.pause(); } catch (e) {}
+  try { if (audio.getAttribute('src')) { audio.removeAttribute('src'); audio.load(); } } catch (e) {}
+  audio.volume = liveTarget();
+  sendAudio({ type: 'stop' });
+}
+
+/** The clearance said no. Mark the track so nothing tries it again, and move on. */
+function onBlocked(t, c, gen) {
+  t.can_stream = false;
+  t.reason_if_blocked = (c && c.reason_if_blocked) || 'no_license';
+  t.reason_label = (c && c.reason_label) || '';
+  haltOutput();
+  state.verify = 'blocked';
+  publishNowPlaying(null);
+  setStatus('err', `Skipped "${t.title}": ${reasonText(t)}.`);
+  // Pause long enough to read, then carry on the way we were going. step()
+  // passes over marked tracks, so a playlist where nothing can play stops
+  // instead of looping.
+  setTimeout(() => { if (gen === loadGen) step(lastDir, true); }, 1500);
+}
+
+/** The check itself failed. Fail closed: stop, say so, let play retry. */
+function failClosed(e) {
+  haltOutput();
+  state.playing = false;
+  state.clearance = null;
+  state.verify = 'error';
+  publishNowPlaying(null);
+  const why = (typeof navigator !== 'undefined' && navigator.onLine === false)
+    ? 'this machine appears to be offline'
+    : (e && e.status ? `the server returned ${e.status}` : 'Sync.Land could not be reached');
+  setStatus('err', `Licence check failed (${why}), so this track will not play. Press play to try again.`);
+}
+
+/** Nothing on this playlist can be licensed right now. */
+function nothingPlayable() {
+  loadGen++;                           // cancel anything still in flight
+  haltOutput();
+  state.playing = false;
+  state.clearance = null;
+  state.verify = 'blocked';
+  publishNowPlaying(null);
+  setStatus('err', 'Nothing on this playlist can play right now. Each track shows why.');
+}
+
+/** First playable index from `from`, walking in `dir`, or -1. */
+function nextPlayable(from, dir) {
+  const n = state.tracks.length;
+  for (let k = 0; k < n; k++) {
+    const i = (((from + dir * k) % n) + n) % n;
+    if (playable(state.tracks[i])) return i;
+  }
+  return -1;
 }
 
 export async function loadPlaylist(playlistId) {
@@ -388,8 +491,12 @@ export async function loadPlaylist(playlistId) {
     stop();
     state.playlistId = pid;
     state.playlist   = pl;
-    state.tracks     = tr;
+    state.tracks     = tr.map((t) => ({ ...t }));   // our own copies: we mark them
     state.index      = 0;
+    lastDir          = 1;
+    const first = nextPlayable(0, 1);
+    if (first < 0) { emit(); nothingPlayable(); return; }
+    state.index      = first;
     state.playing    = wasPlaying;
     emit();
     await loadCurrentTrack();
@@ -402,39 +509,47 @@ export async function loadPlaylist(playlistId) {
 export async function loadCurrentTrack() {
   const t = currentTrack();
   if (!t) return;
+  const gen = ++loadGen;
+
+  // Nothing plays while this track is unchecked: not the previous track, not
+  // this one from an earlier check.
+  haltOutput();
   state.clearance = null;
   state.verify = 'pending';
   state.status = null;
+  publishNowPlaying(null);
   emit();
 
+  if (!playable(t)) { onBlocked(t, t, gen); return; }
+
+  let c;
   try {
-    state.clearance = await getTrackClearance(t.song_id);
+    c = await getTrackClearance(t.song_id);
   } catch (e) {
-    state.verify = 'error';
-    setStatus('err', `License check failed - ${e.message}`);
-    publishNowPlaying(null);
+    if (gen !== loadGen) return;    // superseded; the newer request decides
+    failClosed(e);
+    return;
+  }
+  if (gen !== loadGen || currentTrack() !== t) return;
+
+  if (!clearanceAllows(c, t)) {
+    state.clearance = c;
+    onBlocked(t, c, gen);
     return;
   }
 
-  if (!state.clearance.can_stream) {
-    state.verify = 'blocked';
-    publishNowPlaying(null);
-    setStatus('err', `Skipping - this track can't stream (${state.clearance.reason_if_blocked || 'no_license'}).`);
-    setTimeout(() => step(+1), 1500);
-    return;
-  }
-
+  state.clearance = c;
   state.verify = 'verified';
   if (remoteAudio()) {
     // The overlay is the speaker. Never load it locally too, or the track
     // plays twice, slightly out of phase.
-    sendAudio({ type: 'load', url: state.clearance.stream_url || '',
+    sendAudio({ type: 'load', url: c.stream_url || '',
                 volume: liveTarget(), play: state.playing });
     if (state.playing) notePlay();
   } else {
     primeNormalisation(t.song_id);
-    if (state.clearance.stream_url) {
-      audio.src = state.clearance.stream_url;
+    if (c.stream_url) {
+      audio.src = c.stream_url;
       audio.load();
     }
   }
@@ -443,14 +558,15 @@ export async function loadCurrentTrack() {
 
   // Keep playing across a track change once the user has started.
   if (state.playing && !remoteAudio()) {
-    if (state.clearance.stream_url) {
+    if (c.stream_url) {
       try {
         if (settings.fade) { audio.volume = 0; }
         await audio.play();
+        if (gen !== loadGen) return;   // skipped while play() was starting
         if (settings.fade) { rampTo(liveTarget(), settings.fadeMs); }
         else { audio.volume = liveTarget(); }
         notePlay();
-      } catch (e) { state.playing = false; }
+      } catch (e) { if (gen === loadGen) state.playing = false; }
     } else if (isStub()) { armStub(); notePlay(); }
     publish(); emit();
   }
@@ -555,6 +671,13 @@ function notePlay() {
         return;
       }
       if (gen === openGen) { openUsage = id; }
+      // The site answers with the verdict as it stands now. If the track
+      // stopped being licensable between our check and this report (an artist
+      // pausing it, say), stop it: a fresh load checks again, says why and
+      // moves on. An older backend sends no can_stream and this does nothing.
+      if (r && r.can_stream === false && gen === openGen && currentTrack() === t) {
+        loadCurrentTrack();
+      }
     })
     .catch(() => {
       unresolved.delete(gen);
@@ -594,12 +717,26 @@ function endPlay(reason) {
 // A dock that goes away mid-track still knows how much was heard, and
 // completePlay posts with keepalive, so the beacon survives the window closing.
 // Without this the last track of every session stayed open at zero seconds.
-if (typeof window !== 'undefined') {
-  window.addEventListener('pagehide', () => endPlay('stopped'));
+// main.js imports this module in the overlay too; only the dock owns playback.
+const IS_DOCK = typeof location === 'undefined'
+  || new URLSearchParams(location.search).get('mode') !== 'overlay';
+if (typeof window !== 'undefined' && IS_DOCK) {
+  window.addEventListener('pagehide', () => {
+    endPlay('stopped');
+    // The dock is the only thing that checks licences. With it gone, the
+    // overlay must neither keep playing nor keep showing a credit.
+    sendAudio({ type: 'stop' });
+    publishNowPlaying(null);
+  });
+  // Refresh the overlay's copy while a verified track is loaded. The overlay
+  // drops a credit that has not been refreshed for a while, so one left
+  // behind by a dock that crashed or was killed does not sit on stream.
+  setInterval(() => { if (state.verify === 'verified') publish(); }, 10000);
 }
 
 export async function togglePlay() {
-  if (!state.clearance || !state.clearance.can_stream) return;
+  const t = currentTrack();
+  if (!t) return;
   if (state.playing) {
     clearTimeout(stubTimer);
     // Read the playhead before the transport flips, then re-anchor. The
@@ -614,7 +751,53 @@ export async function togglePlay() {
     // Ramp down first so a pause never clips; only then actually pause.
     if (settings.fade) { await rampTo(0, settings.fadeMs); }
     audio.pause();
-  } else if (remoteAudio()) {
+    publish(); emit();
+    return;
+  }
+
+  if (!playable(t)) return;
+
+  // Nothing verified in hand (a failed or refused check, or nothing loaded):
+  // a full load, which checks and then plays.
+  if (!cleared(t)) {
+    state.playing = true;
+    emit();
+    await loadCurrentTrack();
+    return;
+  }
+
+  // Starting or resuming a loaded track. Its clearance may be hours old, and
+  // an artist can pause a track mid-session, so ask again before any sound.
+  const gen = ++loadGen;
+  const had = state.clearance;
+  state.verify = 'pending';
+  emit();
+  let c;
+  try {
+    c = await getTrackClearance(t.song_id);
+  } catch (e) {
+    if (gen !== loadGen) return;
+    failClosed(e);
+    return;
+  }
+  if (gen !== loadGen || currentTrack() !== t) return;
+  if (!clearanceAllows(c, t)) {
+    state.clearance = c;
+    state.playing = false;            // a refusal on resume stops; it does not run on
+    onBlocked(t, c, gen);
+    return;
+  }
+  state.clearance = c;
+  state.verify = 'verified';
+  if (c.stream_url !== had.stream_url) {
+    // The file changed underneath us: load the new one from the top.
+    state.playing = true;
+    emit();
+    await loadCurrentTrack();
+    return;
+  }
+
+  if (remoteAudio()) {
     sendAudio({ type: 'play' });
     state.playing = true;
     // Anchor on the playhead as it stands right now. On a resume this is
@@ -625,41 +808,51 @@ export async function togglePlay() {
     notePlay();
     publish(); emit();
     return;
-  } else {
-    if (state.clearance.stream_url) {
-      try {
-        // stop() strips the src; if anything re-entered before the reload
-        // finished, put it back rather than calling play() on an empty element.
-        if (!audio.currentSrc && !audio.getAttribute('src')) {
-          audio.src = state.clearance.stream_url;
-          audio.load();
-        }
-        ensureGraph();
-        if (actx && actx.state === 'suspended') { await actx.resume(); }
-        if (settings.fade) { audio.volume = 0; }
-        await audio.play();
-        if (settings.fade) { rampTo(liveTarget(), settings.fadeMs); }
-        else { audio.volume = liveTarget(); }
-      }
-      catch (e) { setStatus('err', `Playback failed - ${e.message}`); return; }
-    } else if (isStub()) {
-      setStatus('info', 'Stub playback - simulating a 25s track…');
-      armStub();
-    }
-    state.playing = true;
-    lastPos = livePosition();     // exact on a resume; notePlay() clears it on a new track
-    notePlay();
   }
+  if (c.stream_url) {
+    try {
+      // stop() strips the src; if anything re-entered before the reload
+      // finished, put it back rather than calling play() on an empty element.
+      if (!audio.currentSrc && !audio.getAttribute('src')) {
+        audio.src = c.stream_url;
+        audio.load();
+      }
+      ensureGraph();
+      if (actx && actx.state === 'suspended') { await actx.resume(); }
+      if (settings.fade) { audio.volume = 0; }
+      await audio.play();
+      if (gen !== loadGen) return;    // superseded while starting
+      if (settings.fade) { rampTo(liveTarget(), settings.fadeMs); }
+      else { audio.volume = liveTarget(); }
+    }
+    catch (e) { setStatus('err', `Playback failed - ${e.message}`); return; }
+  } else if (isStub()) {
+    setStatus('info', 'Stub playback - simulating a 25s track…');
+    armStub();
+  }
+  state.playing = true;
+  lastPos = livePosition();     // exact on a resume; notePlay() clears it on a new track
+  notePlay();
   publish();
   emit();
 }
 
-export function step(delta) {
+/**
+ * Move through the playlist. Tracks marked unplayable are passed over without
+ * being tried; if none is left, playback stops and says so.
+ */
+export function step(delta, auto = false) {
   if (!state.tracks.length) return;
   clearTimeout(stubTimer);
   endPlay('skipped');                  // whatever was playing did not finish
   loggedKey = '';                      // a different track is a different play
-  state.index = (state.index + delta + state.tracks.length) % state.tracks.length;
+  const dir = delta < 0 ? -1 : 1;
+  if (!auto) lastDir = dir;
+  const n = state.tracks.length;
+  const target = (((state.index + delta) % n) + n) % n;
+  const i = nextPlayable(target, dir);
+  if (i < 0) { emit(); nothingPlayable(); return; }
+  state.index = i;
   emit();
   loadCurrentTrack();
 }

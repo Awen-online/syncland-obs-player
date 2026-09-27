@@ -26,15 +26,18 @@ Return the streamer's saved playlists with their track lists.
 {
   "ok": true,
   "playlists": [
-    { "id": 1, "name": "Chill / stream focus", "track_count": 12, "cover_url": "" }
+    { "id": 1, "name": "Chill / stream focus", "track_count": 12, "playable_count": 11, "cover_url": "" }
   ],
   "tracks": {
     "1": [
-      { "song_id": 11907, "title": "Island Vibe", "artist": "Creepzz feat. Kosi Sia" }
+      { "song_id": 11907, "title": "Island Vibe", "artist": "Creepzz feat. Kosi Sia",
+        "can_stream": true, "reason_if_blocked": null, "reason_label": "" }
     ]
   }
 }
 ```
+
+Each track row carries the same verdict as the clearance route (`can_stream`, `reason_if_blocked`, `reason_label`). The player skips a row marked `can_stream: false` without requesting clearance and shows the reason in the track list. The list is a snapshot: clearance is still checked before every play.
 
 ## GET `/streamer/track/{song_id}/clearance`
 
@@ -66,7 +69,17 @@ Per-track license check. Called before every playback to make sure the track is 
 - `tier` — one of `SLFS-v1`, `commercial`, `custom`, `blocked`.
 - `attribution_required` — if true, player renders `attribution_text` as an overlay whenever this track plays.
 - `stream_url` — short-lived signed URL (24h from issuance). Player loads and plays from it.
-- `reason_if_blocked` — enum: `artist_paused` (artist paused this specific song), `artist_removed` (song was removed from the catalog), `no_license` (streamer's PAT scope doesn't cover this song).
+- `reason_if_blocked`: why `can_stream` is false. Every dock play is licensed to the streamer under the Sync.Land Free Sync License on its first play, so `can_stream` is true only when the track can be given that licence right now (`syncland_stream_song_verdict()` on the site). Codes:
+  - `artist_removed`: no longer published
+  - `artist_paused`: paused by the artist
+  - `on_hold`: held for a disclosure review
+  - `file_check`: held while its audio file is checked
+  - `not_offered`: not offered for licensing (fully generated audio)
+  - `unavailable`: licensing is switched off for another reason
+  - `free_tier_off`: the album does not offer the free licence
+  - `no_audio`: no audio file
+  - `no_license`: not a song on Sync.Land
+- `reason_label`: the site's plain-language line for the reason; the player shows it as is.
 
 ## POST `/streamer/track/{song_id}/played`
 
@@ -81,8 +94,10 @@ Sent at play-start (seconds=0) and optionally at fixed intervals for long tracks
 
 **Response 200:**
 ```json
-{ "ok": true }
+{ "ok": true, "usage_id": 123, "can_stream": true, "licence_id": 456 }
 ```
+
+`can_stream` is the verdict at the moment of the report. If it is false (the track stopped being licensable after the player's clearance check), the player stops the track, re-checks, and moves on. `licence_id` is the Free Sync License the play was recorded under (0 if none).
 
 ## Auth
 

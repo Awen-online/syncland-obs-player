@@ -3,6 +3,7 @@ import { openSetupPanel } from '../setup-panel.js';
 import * as pb from '../playback.js';
 import { speakerIcon } from '../icons.js';
 import { brandHeader, isOBS } from '../obs.js';
+import { reasonText } from '../reasons.js';
 
 /**
  * Player screen.
@@ -127,8 +128,9 @@ export function renderPlayer($app, { playlistId, onBack }) {
   const unsub = pb.subscribe((st) => {
     $name.textContent = st.playlist ? st.playlist.name : (st.loading ? 'Loading…' : 'Playlist');
 
+    // Escaped: the text can carry a track title from the site.
     $stat.innerHTML = st.status
-      ? `<div class="sp-status ${st.status.kind}">${st.status.text}</div>` : '';
+      ? `<div class="sp-status ${st.status.kind}">${escapeHtml(st.status.text)}</div>` : '';
 
     $attr.textContent = (st.clearance && st.clearance.attribution_required)
       ? (st.clearance.attribution_text || '') : '';
@@ -143,7 +145,10 @@ export function renderPlayer($app, { playlistId, onBack }) {
     if (cover) { $art.src = cover; $art.style.visibility = 'visible'; }
     else { $art.removeAttribute('src'); $art.style.visibility = 'hidden'; }
     $toggle.textContent = st.playing ? '⏸' : '▶';
-    $toggle.disabled = !(st.clearance && st.clearance.can_stream);
+    // Play is always a fresh licence check, so it stays pressable after a
+    // failed check (to retry) and only greys out while a check is running or
+    // when the track is known to be unplayable.
+    $toggle.disabled = !t || !pb.playable(t) || (!st.playing && st.verify === 'pending');
     $pos.textContent = pb.fmtTime(st.position);
     $dur.textContent = pb.fmtTime(st.duration);
     $fill.style.width = st.duration
@@ -173,13 +178,20 @@ export function renderPlayer($app, { playlistId, onBack }) {
 
   function renderList(st) {
     if (!st.tracks.length) { $list.innerHTML = ''; return; }
-    $list.innerHTML = st.tracks.map((t, i) => `
-      <li class="sp-track${i === st.index ? ' current' : ''}" data-i="${i}">
-        <span class="sp-track-n">${i === st.index && st.playing ? '♪' : i + 1}</span>
+    // A track the site says cannot be licensed stays in the list, struck
+    // through with the reason, and cannot be picked.
+    $list.innerHTML = st.tracks.map((t, i) => {
+      const ok = pb.playable(t);
+      const why = ok ? '' : reasonText(t);
+      return `
+      <li class="sp-track${i === st.index && ok ? ' current' : ''}${ok ? '' : ' blocked'}" data-i="${i}"${ok ? '' : ` aria-disabled="true" title="Will not play: ${escapeHtml(why)}"`}>
+        <span class="sp-track-n">${i === st.index && st.playing && ok ? '♪' : i + 1}</span>
         <span class="sp-track-t">${escapeHtml(t.title)}</span>
+        ${ok ? '' : `<span class="sp-track-why">${escapeHtml(why)}</span>`}
         <span class="sp-track-a">${escapeHtml(t.artist || '')}</span>
-      </li>`).join('');
-    $list.querySelectorAll('.sp-track').forEach((li) => {
+      </li>`;
+    }).join('');
+    $list.querySelectorAll('.sp-track:not(.blocked)').forEach((li) => {
       li.addEventListener('click', () => {
         const i = Number(li.dataset.i);
         if (i === pb.state.index) { pb.togglePlay(); return; }
@@ -213,8 +225,13 @@ export function renderPlayer($app, { playlistId, onBack }) {
     } else if (st.verify === 'blocked') {
       $pvDot.className = 'sp-verify-dot blocked';
       $pvTitle.textContent = 'Not licensed for streaming';
-      $pvLic.textContent = c.reason_if_blocked || 'no_license';
-      $pvSub.textContent = when;
+      // A track the playlist already marked is skipped without a request, so
+      // the last request may be another track's: then the reason is the mark.
+      const cur = pb.currentTrack();
+      const mine = cur && c.song && Number(c.song.id) === Number(cur.song_id);
+      $pvLic.textContent = reasonText(mine || !cur ? c : cur);
+      if (!mine) { $pvUrl.textContent = ''; $pvMeta.textContent = ''; }
+      $pvSub.textContent = mine ? when : 'not requested: the playlist marks it as unplayable';
     } else {
       $pvDot.className = 'sp-verify-dot blocked';
       $pvTitle.textContent = 'Verification failed';

@@ -507,6 +507,12 @@ body.has-player-bar { padding-bottom: 84px; }
 .sp-track-t { flex: 1 1 auto; color: var(--sp-text); font-weight: 600;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sp-track-a { flex: 0 0 auto; color: var(--sp-text-muted); font-size: 12px; }
+/* A track that cannot be licensed right now: shown, with why, never played. */
+.sp-track.blocked { cursor: default; opacity: .55; }
+.sp-track.blocked:hover { background: transparent; }
+.sp-track.blocked .sp-track-t { text-decoration: line-through; text-decoration-thickness: 1px; }
+.sp-track-why { flex: 0 1 auto; color: var(--sp-text-muted); font-size: 11.5px; font-style: italic;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
 
 /* ── Surface banner: OBS vs browser ──────────────────────────────── */
 .sp-surface {

@@ -86,10 +86,13 @@ export function renderOverlay($app) {
   function hideWait() { clearTimeout(waitTimer); $wait.style.display = 'none'; }
   showWait();
 
+  // The dock refreshes its credit every 10 s while a verified track is loaded
+  // (and clears it when it stops or closes). One older than this was left by a
+  // dock that is no longer running, and is not a credit for anything playing.
+  const STALE_MS = 35 * 1000;
+  const stale = (s) => !!(s && (!s.at || (Date.now() - s.at) > STALE_MS));
   let initial = readNowPlaying();
-  if (initial && initial.at && (Date.now() - initial.at) > 12 * 3600 * 1000) {
-    initial = null;   // yesterday's track is not "now playing"
-  }
+  if (stale(initial)) initial = null;
   if (debug) {
     console.info('[syncland-overlay] initial localStorage state:', initial);
     console.info('[syncland-overlay] BroadcastChannel supported:', typeof BroadcastChannel !== 'undefined');
@@ -106,7 +109,10 @@ export function renderOverlay($app) {
   onAudio((m) => {
     if (!m || !m.type) return;
     if (m.type === 'load') {
-      if (m.url && m.url !== lastUrl) { lastUrl = m.url; oaudio.src = m.url; oaudio.load(); }
+      // No URL is never "keep playing the last one": the dock only sends a
+      // load for a track it has just cleared, and that always has a file.
+      if (!m.url) { oaudio.pause(); try { oaudio.removeAttribute('src'); oaudio.load(); } catch (e) {} lastUrl = ''; return; }
+      if (m.url !== lastUrl) { lastUrl = m.url; oaudio.src = m.url; oaudio.load(); }
       if (typeof m.volume === 'number') oaudio.volume = m.volume;
       if (m.play) { oaudio.play().catch((e) => report('error', String(e && e.message || e))); }
     } else if (m.type === 'play')   { oaudio.play().catch((e) => report('error', String(e && e.message || e))); }
@@ -139,6 +145,12 @@ export function renderOverlay($app) {
   let last = initial;
   render(initial);
   subscribeNowPlaying((s) => { if (debug) console.info('[syncland-overlay] update:', s); last = s; render(s); });
+  // While this overlay is itself playing what the dock sent, the credit is
+  // live even if the dock's refresh is late (a hidden, silent dock can have its
+  // timers throttled). The dock sends stop the moment a track is not cleared.
+  setInterval(() => {
+    if (last && stale(last) && oaudio.paused) { last = null; render(null); }
+  }, 5000);
   if (yearUrl !== '0' && yearUrl !== '1' && !compact) {
     subscribeShowYear((on) => { showYear = on; render(last); });
   }

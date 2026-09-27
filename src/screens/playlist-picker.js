@@ -120,7 +120,7 @@ async function loadAndRender($list, onPick) {
         <div class="sp-list-thumb" ${p.cover_url ? `style="background-image:url('${p.cover_url.replace(/'/g, "%27")}')"` : ''}></div>
         <div class="sp-list-body">
           <div class="sp-title">${escapeHtml(p.name)}</div>
-          <div class="sp-meta">${p.track_count} track${p.track_count === 1 ? '' : 's'}${originLabel(p)}</div>
+          <div class="sp-meta">${p.track_count} track${p.track_count === 1 ? '' : 's'}${unplayableLabel(p)}${originLabel(p)}</div>
         </div>
       </li>
     `).join('');
@@ -170,6 +170,13 @@ function originLabel(p) {
   if (p.saved && p.curated) return ' &middot; Sync.Land pick';
   if (p.saved) return p.owner ? ` &middot; saved from ${escapeHtml(p.owner)}` : ' &middot; saved';
   return '';
+}
+
+/** How many tracks will be skipped, when the site says (playable_count). */
+function unplayableLabel(p) {
+  if (typeof p.playable_count !== 'number') return '';
+  const off = p.track_count - p.playable_count;
+  return off > 0 ? ` &middot; ${off} can&rsquo;t play right now` : '';
 }
 
 function escapeHtml(s) {
