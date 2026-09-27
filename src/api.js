@@ -205,15 +205,22 @@ export async function completePlay(usage_id, { seconds = 0, duration = 0, reason
   } catch (e) { /* never let bookkeeping break playback */ }
 }
 
-export async function logPlay(song_id, seconds) {
+/**
+ * Record a play. playlist_id says which playlist it was played from: the usage
+ * ledger stores it, and the site uses it to pick the playlist a first-play
+ * licence is issued under.
+ */
+export async function logPlay(song_id, seconds, playlist_id = 0) {
   if (isDemo()) return { ok: true, demo: true };   // see the note above: not ledgered
   if (stubMode) {
-    console.info('[stub] logPlay', { song_id, seconds });
+    console.info('[stub] logPlay', { song_id, seconds, playlist_id });
     return { ok: true };
   }
+  const body = { seconds };
+  if (playlist_id) body.playlist_id = Number(playlist_id);
   return request(`/streamer/track/${song_id}/played`, {
     method: 'POST',
-    body: JSON.stringify({ seconds }),
+    body: JSON.stringify(body),
   });
 }
 

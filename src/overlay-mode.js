@@ -1,4 +1,5 @@
-import { readNowPlaying, subscribeNowPlaying, sendAudio, onAudio } from './nowplaying.js';
+import { readNowPlaying, subscribeNowPlaying, sendAudio, onAudio,
+         getShowYear, subscribeShowYear } from './nowplaying.js';
 import { applyTheme, subscribeTheme, THEMES } from './theme.js';
 
 /**
@@ -12,8 +13,11 @@ import { applyTheme, subscribeTheme, THEMES } from './theme.js';
  *   ?mode=overlay            required, selects this mode
  *   &pos=bl|br|tl|tc|bc|tr   corner / edge, default bl (bottom-left)
  *   &compact=1               title + artist only, no cover, no licence chip
+ *                            (no year unless &year=1)
  *   &hold=0                  keep showing when paused (default hides)
  *   &accent=E237B2           override the accent hex, no leading #
+ *   &year=0|1                hide / show the release year, overriding the
+ *                            dock's "Show release year" setting (default on)
  */
 export function renderOverlay($app) {
   const q       = new URLSearchParams(location.search);
@@ -21,6 +25,9 @@ export function renderOverlay($app) {
   const compact = q.get('compact') === '1';
   const hold    = q.get('hold') === '0' ? false : q.get('hold') === '1';
   const accent  = (q.get('accent') || '').replace(/[^0-9a-f]/gi, '');
+  const yearUrl = q.get('year');   // '0' | '1' | null (follow the dock)
+  // Compact stays title + artist unless the URL asks for the year.
+  let showYear  = yearUrl === '0' ? false : yearUrl === '1' ? true : (compact ? false : getShowYear());
 
   document.body.classList.add('overlay-mode', `ov-${pos}`);
 
@@ -44,7 +51,7 @@ export function renderOverlay($app) {
           <span class="sp-ov-pip"></span><span id="ov-eyebrow">On air</span>
         </div>
         <div class="sp-ov-title" id="ov-title"></div>
-        <div class="sp-ov-artist" id="ov-artist"></div>
+        <div class="sp-ov-artist"><span class="sp-ov-artist-name" id="ov-artist"></span><span class="sp-ov-year" id="ov-year"></span></div>
         <div class="sp-ov-attr" id="ov-attr"></div>
       </div>
       <div class="sp-ov-brand" id="ov-brand">
@@ -57,6 +64,7 @@ export function renderOverlay($app) {
   const $art    = $app.querySelector('#ov-art');
   const $title  = $app.querySelector('#ov-title');
   const $artist = $app.querySelector('#ov-artist');
+  const $year   = $app.querySelector('#ov-year');
   const $attr   = $app.querySelector('#ov-attr');
   const $brand  = $app.querySelector('#ov-brand');
   const $eyeb   = $app.querySelector('#ov-eyebrow');
@@ -67,7 +75,7 @@ export function renderOverlay($app) {
   const debug = q.get('debug') === '1';
   const $wait = document.createElement('div');
   $wait.className = 'sp-ov-wait';
-  $wait.textContent = 'Sync.Land overlay ready \u2014 waiting for the dock';
+  $wait.textContent = 'Sync.Land overlay ready, waiting for the dock';
   $app.appendChild($wait);
   let waitTimer = null;
   function showWait() {
@@ -128,8 +136,12 @@ export function renderOverlay($app) {
   sendAudio({ type: 'hello' });
   setInterval(() => sendAudio({ type: 'hb' }), 1500);
 
+  let last = initial;
   render(initial);
-  subscribeNowPlaying((s) => { if (debug) console.info('[syncland-overlay] update:', s); render(s); });
+  subscribeNowPlaying((s) => { if (debug) console.info('[syncland-overlay] update:', s); last = s; render(s); });
+  if (yearUrl !== '0' && yearUrl !== '1' && !compact) {
+    subscribeShowYear((on) => { showYear = on; render(last); });
+  }
 
   function render(s) {
     if (!s || !s.title) { showWait(); return hide(); }
@@ -137,6 +149,13 @@ export function renderOverlay($app) {
 
     $title.textContent  = s.title || '';
     $artist.textContent = s.artist || '';
+
+    // Release year. Year only: it is what reads at a glance on stream, and a
+    // full date on a lower third is noise. Empty or switched off, the element
+    // is hidden so no stray separator is left behind.
+    const year = showYear ? releaseYear(s) : '';
+    $year.textContent   = year;
+    $year.style.display = year ? '' : 'none';
     $eyeb.textContent   = s.playing === false ? 'Paused' : 'On air';
 
     // Attribution is the whole point of the overlay: it is how a stream stays
@@ -162,4 +181,12 @@ export function renderOverlay($app) {
   }
 
   function hide() { $ov.classList.remove('visible'); }
+}
+
+/** 'YYYY' from release_year, else from an ISO release_date, else ''. */
+function releaseYear(s) {
+  const y = String((s && s.release_year) || '').trim();
+  if (/^\d{4}$/.test(y)) return y;
+  const m = /^(\d{4})-\d{2}-\d{2}/.exec(String((s && s.release_date) || ''));
+  return m ? m[1] : '';
 }

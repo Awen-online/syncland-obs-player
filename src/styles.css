@@ -307,6 +307,16 @@ body.ov-tc .sp-ov.visible { transform: translate(-50%, 0); }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .sp-ov-artist { font-size: 13.5px; color: var(--sp-text-soft); margin-top: 1px; }
+/* Artist line carries the release year: "Cullah · 2019". The name gives way
+   (ellipsis) so a long artist can never push the year out of the card. */
+.sp-ov-artist { display: flex; align-items: baseline; min-width: 0; white-space: nowrap; }
+.sp-ov-artist-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sp-ov-year {
+  flex: 0 0 auto; font-weight: 600;
+  font-variant-numeric: tabular-nums; letter-spacing: .02em;
+}
+.sp-ov-year::before { content: "\00B7"; margin: 0 .45em; opacity: .7; font-weight: 700; }
+.sp-ov-artist-name:empty + .sp-ov-year::before { content: none; }
 .sp-ov-attr { color: var(--sp-text); }
 .sp-ov-attr {
   /* This is the compliance line — the whole reason the overlay exists — and it

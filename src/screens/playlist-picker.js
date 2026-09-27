@@ -120,7 +120,7 @@ async function loadAndRender($list, onPick) {
         <div class="sp-list-thumb" ${p.cover_url ? `style="background-image:url('${p.cover_url.replace(/'/g, "%27")}')"` : ''}></div>
         <div class="sp-list-body">
           <div class="sp-title">${escapeHtml(p.name)}</div>
-          <div class="sp-meta">${p.track_count} track${p.track_count === 1 ? '' : 's'}</div>
+          <div class="sp-meta">${p.track_count} track${p.track_count === 1 ? '' : 's'}${originLabel(p)}</div>
         </div>
       </li>
     `).join('');
@@ -158,6 +158,18 @@ function friendly(e) {
   if (e && e.status >= 500) return 'Sync.Land is not responding right now.';
   if (e && e.status) return `The server returned ${e.status}.`;
   return 'Check the connection and try again.';
+}
+
+/**
+ * Where a playlist came from, for the meta line. The site sends saved=true and
+ * the owner's name for a public playlist the streamer added from someone else,
+ * and curated=true for a Sync.Land pick. An older backend sends neither, and
+ * this adds nothing.
+ */
+function originLabel(p) {
+  if (p.saved && p.curated) return ' &middot; Sync.Land pick';
+  if (p.saved) return p.owner ? ` &middot; saved from ${escapeHtml(p.owner)}` : ' &middot; saved';
+  return '';
 }
 
 function escapeHtml(s) {

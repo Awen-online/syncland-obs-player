@@ -345,6 +345,8 @@ function publish() {
     tier_label: state.clearance.tier_label || '',
     attribution_required: !!state.clearance.attribution_required,
     attribution_text: state.clearance.attribution_text || '',
+    release_date: (state.clearance.song && state.clearance.song.release_date) || '',
+    release_year: (state.clearance.song && state.clearance.song.release_year) || '',
     playing: state.playing,
   });
 }
@@ -540,7 +542,7 @@ function notePlay() {
   lastPos   = null;                   // first sample only anchors, it credits nothing
   openDur   = Number(t.duration) || 0;
 
-  logPlay(t.song_id, 0)
+  logPlay(t.song_id, 0, state.playlistId)
     .then((r) => {
       const id   = (r && r.usage_id) || 0;
       const late = unresolved.get(gen);

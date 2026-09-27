@@ -75,3 +75,20 @@ export function onAudio(fn) {
   if (achan) achan.addEventListener('message', (e) => fn(e.data || {}));
 }
 export function audioLinkAvailable() { return !!achan; }
+
+/* ── Overlay preference: release year ─────────────────────────────────
+ * Set in the dock's settings, read by the overlay. Both contexts share an
+ * origin, so localStorage carries it, and the `storage` event updates an
+ * overlay that is already on screen. Default on. A `&year=0` / `&year=1` on
+ * the Browser Source URL overrides it for that one source. */
+const YEAR_KEY = 'syncland_ov_year';
+
+export function getShowYear() {
+  try { return localStorage.getItem(YEAR_KEY) !== '0'; } catch (e) { return true; }
+}
+export function setShowYear(on) {
+  try { localStorage.setItem(YEAR_KEY, on ? '1' : '0'); } catch (e) {}
+}
+export function subscribeShowYear(fn) {
+  window.addEventListener('storage', (e) => { if (e.key === YEAR_KEY) fn(e.newValue !== '0'); });
+}

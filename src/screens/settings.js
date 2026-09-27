@@ -3,6 +3,7 @@ import { settings, saveSettings, getVolume, setVolume,
 import { openSetupPanel } from '../setup-panel.js';
 import { isOBS, obsVersion, surface } from '../obs.js';
 import { THEMES, getTheme, applyTheme } from '../theme.js';
+import { getShowYear, setShowYear } from '../nowplaying.js';
 
 /**
  * Playback settings.
@@ -105,6 +106,13 @@ export function renderSettings($app, { onBack }) {
             <span>Add <code>&amp;theme=light</code> to the Browser Source URL to theme the overlay separately from this panel.</span>
           </div>
         </div>
+        <label class="sp-set-row">
+          <div class="sp-set-copy">
+            <b>Show release year</b>
+            <span>Puts the year the track came out next to the artist on the overlay, as in "Cullah · 2019". Hidden when a track has no release date.</span>
+          </div>
+          <input type="checkbox" id="st-year" class="sp-switch">
+        </label>
       </section>
 
       <h2 class="sp-set-h2">Ducking</h2>
@@ -240,6 +248,10 @@ export function renderSettings($app, { onBack }) {
     b.addEventListener('click', () => { applyTheme(b.dataset.theme); paintThemes(); });
   });
   paintThemes();
+
+  const yearSw = $('#st-year');
+  yearSw.checked = getShowYear();
+  yearSw.addEventListener('change', () => setShowYear(yearSw.checked));
 
   $('#st-back').addEventListener('click', onBack);
   $('#st-obs').addEventListener('click', openSetupPanel);
