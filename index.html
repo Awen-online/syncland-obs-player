@@ -2,10 +2,12 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!-- Dec 4 2026: one origin for the player. Its key and the overlay handshake live in per-host browser storage, and every link we hand out is sync.land/dock/, so www sends people there (the #key travels with it). -->
+    <script>if (location.hostname === 'www.sync.land') { location.replace('https://sync.land' + location.pathname + location.search + location.hash); }</script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>The Dock: licensed music for your live stream, inside OBS</title>
     <meta name="description" content="Sync.Land's OBS player. Paste one URL into a browser dock and play cleared, artist-licensed music on stream with a now-playing overlay. Free to try, no account needed for the demo playlist, open source." />
-    <link rel="canonical" href="https://www.sync.land/dock/" />
+    <link rel="canonical" href="https://sync.land/dock/" />
     <meta name="robots" content="index, follow, max-image-preview:large" />
     <meta name="theme-color" content="#0B0B14" />
     <link rel="icon" href="https://www.sync.land/wp-content/uploads/2024/06/cropped-SyncLand-Logo-optimized-32x32.png" sizes="32x32" />
@@ -14,7 +16,7 @@
 
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Sync.Land" />
-    <meta property="og:url" content="https://www.sync.land/dock/" />
+    <meta property="og:url" content="https://sync.land/dock/" />
     <meta property="og:title" content="The Dock: licensed music for your live stream, inside OBS" />
     <meta property="og:description" content="Sync.Land's OBS player. Paste one URL into a browser dock and play cleared, artist-licensed music on stream with a now-playing overlay. Free to try, no account needed for the demo playlist, open source." />
     <meta property="og:image" content="https://www.sync.land/dock/dock-card-1200x630.jpg" />
